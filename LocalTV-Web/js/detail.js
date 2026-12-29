@@ -1,5 +1,5 @@
 // Detailseiten für Film, Serie und Filmreihe.
-import { compareNames, formatDuration, isFinished, isInProgress, progressFraction, T } from './catalog.js';
+import { compareNames, episodeNo, formatDuration, isFinished, isInProgress, progressFraction, T } from './catalog.js';
 import {
   addToCollection, catalog, imageURL, moveEpisodes, moveInCollection, offlineMedia, thumbURL,
 } from './state.js';
@@ -106,7 +106,7 @@ export function seriesPage(id) {
   const episodes = cat.episodesOfSeason.get(season.id);
   const info = cat.baseInfo(ref);
   const selecting = nav.selection != null;
-  const label = `S${cat.seasonNumber(next)}${next.episodeNumber != null ? ` · F${next.episodeNumber}` : ''} ${target.start > 0 ? 'fortsetzen' : 'abspielen'}`;
+  const label = `S${cat.seasonNumber(next)}${next.episodeNumber != null ? ` · F${episodeNo(next)}` : ''} ${target.start > 0 ? 'fortsetzen' : 'abspielen'}`;
   return [
     backBar(),
     hero(art(info.coverFile, cat.episodesOfSeries.get(id)[0], series.name),
@@ -125,7 +125,7 @@ export function seriesPage(id) {
       h('span', null, nav.selection.size ? `${nav.selection.size} ausgewählt` : 'Folgen antippen'),
       h('button', { class: 'btn primary small', disabled: nav.selection.size === 0, onclick: moveDialog }, 'In Staffel verschieben …')),
     h('div', { class: 'vlist' }, episodes.map(e => videoRow(e, T('episode', e.id), {
-      title: `${e.episodeNumber != null ? `${e.episodeNumber}. ` : ''}${fileTitle(e)}`, selecting,
+      title: `${e.episodeNumber != null ? `${episodeNo(e)}. ` : ''}${fileTitle(e)}`, selecting,
     }))),
   ];
 }

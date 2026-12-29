@@ -3,7 +3,7 @@ import {
   Catalog, DEFAULT_PREFS, applyProgress, compareNames, emptyLibrary, findOrCreateCollection,
   findOrCreateSeason, findOrCreateSeries, makeItem, newID, sameName,
 } from './catalog.js';
-import { parseName } from './naming.js';
+import { findSeries, parseEpisode, parseName, seasonOfFolder } from './naming.js';
 import { dbDel, dbGet, dbKeys, dbSet } from './db.js';
 import * as media from './media.js';
 
@@ -67,14 +67,14 @@ export const offlineMedia = videos =>
 export const imageURL = key => (key ? state.images.get(key) ?? null : null);
 export const thumbURL = item => (item ? imageURL(`thumb:${item.id}`) : null);
 
-async function putImage(key, blob) {
+export async function putImage(key, blob) {
   await dbSet('blobs', key, blob);
   const old = state.images.get(key);
   if (old) URL.revokeObjectURL(old);
   state.images.set(key, URL.createObjectURL(blob));
 }
 
-function dropImage(key) {
+export function dropImage(key) {
   if (!key) return;
   const url = state.images.get(key);
   if (url) URL.revokeObjectURL(url);
@@ -136,7 +136,7 @@ export const resetHistory = () => markUnwatched(state.lib.items.map(i => i.id));
 
 // ---- Serien und Filmreihen ----
 
-function pruneEmpty() {
+export function pruneEmpty() {
   const { lib } = state;
   const prune = (list, used) => list.filter(x => used.has(x.id) || (dropImage(x.coverFile), false));
   lib.seasons = prune(lib.seasons, new Set(lib.items.filter(i => i.kind === 'episode').map(i => i.seasonID)));
@@ -237,9 +237,15 @@ export function renameCollection(id, name) {
   return other.id;
 }
 
-export function editItem(id, { kind, title, series, season, episode, collection }) {
+export function editItem(id, fields) {
   const item = find(id);
   if (!item) return;
+  applyEdit(item, fields);
+  pruneEmpty();
+  commit();
+}
+
+function applyEdit(item, { kind, title, series, season, episode, collection }) {
   if (kind === 'episode') {
     const seriesID = findOrCreateSeries(state.lib, series?.trim() || 'Unbekannte Serie');
     Object.assign(item, {
@@ -256,8 +262,6 @@ export function editItem(id, { kind, title, series, season, episode, collection 
       Object.assign(item, { collectionID: cid, collectionOrder: order });
     }
   }
-  pruneEmpty();
-  commit();
 }
 
 export async function removeItems(ids) {
@@ -298,24 +302,53 @@ export function setMedium(ids, medium) {
   commit();
 }
 
-/** Ordnet ausgewählte Dateien über Name und Größe den Einträgen auf Speichermedien zu. */
+// Umlaute kommen je nach Gerät unterschiedlich kodiert an.
+const plain = name => name.normalize('NFC');
+export const sameFile = (item, file) => item.size === file.size && plain(item.fileName) === plain(file.name);
+
+/**
+ * Ordnet ausgewählte Dateien über Name und Größe den Einträgen zu. Einträge auf Speichermedien sind sofort
+ * verbunden; für Einträge, deren App-Kopie fehlt (nach dem Import einer Medienliste), kommt `copies` zurück.
+ */
 export function connectFiles(files) {
-  const candidates = state.lib.items.filter(i => i.storage === 'external');
+  const candidates = new Map();
+  for (const item of state.lib.items) {
+    if (item.storage === 'app' && state.stored.has(item.id)) continue;
+    const name = plain(item.fileName);
+    (candidates.get(name) ?? candidates.set(name, []).get(name)).push(item);
+  }
   const matched = new Set();
+  const copies = new Map();
   for (const file of files) {
-    let hits = candidates.filter(i => i.fileName === file.name && i.size === file.size);
-    if (!hits.length) {
-      const byName = candidates.filter(i => i.fileName === file.name);
-      if (byName.length === 1) hits = byName;
-    }
+    const byName = candidates.get(plain(file.name)) ?? [];
+    let hits = byName.filter(i => i.size === file.size);
+    if (!hits.length && byName.length === 1) hits = byName;
     for (const item of hits) {
-      state.linked.set(item.id, file);
-      item.size = file.size;
-      matched.add(item.id);
+      if (item.storage === 'app') copies.set(item.id, { item, file });
+      else {
+        state.linked.set(item.id, file);
+        item.size = file.size;
+        matched.add(item.id);
+      }
     }
   }
   if (matched.size) commit();
-  return matched.size;
+  return { linked: matched.size, copies: [...copies.values()] };
+}
+
+/** Kopiert fehlende Videos wieder in die App; Titel, Cover und Fortschritt sind schon da. */
+export async function restoreIntoApp(copies, onProgress, signal) {
+  const total = copies.reduce((sum, c) => sum + c.file.size, 0);
+  let done = 0;
+  for (const [index, { item, file }] of copies.entries()) {
+    const report = bytes => onProgress?.({ index, count: copies.length, name: item.fileName, fraction: total ? (done + bytes) / total : 0 });
+    report(0);
+    state.stored.set(item.id, await media.copyIn(file, storedName(item), report, signal));
+    item.size = file.size;
+    done += file.size;
+    commit();
+  }
+  return copies.length;
 }
 
 export async function adoptIntoApp(ids, onProgress, signal) {
@@ -343,7 +376,7 @@ export async function releaseToMedium(ids, medium, files) {
   const released = [];
   for (const item of pick(ids)) {
     if (item.storage !== 'app') continue;
-    const file = files.find(f => f.name === item.fileName && f.size === item.size);
+    const file = files.find(f => sameFile(item, f));
     if (!file) continue;
     Object.assign(item, { storage: 'external', medium: medium.trim() });
     state.linked.set(item.id, file);
@@ -357,19 +390,38 @@ export async function releaseToMedium(ids, medium, files) {
 
 // ---- Hinzufügen ----
 
-export async function analyze(files, onStep) {
+const foldersOf = file => (file.webkitRelativePath || file.name).split('/').slice(0, -1);
+
+/** Einordnung einer Datei; `folder` ist bei Folgen aus einem Serienordner gesetzt: { dir, sub }. */
+function classify(file, seriesOf) {
+  const folders = foldersOf(file);
+  const found = seriesOf(folders);
+  if (!found) return parseName(file.name, folders);
+  const { dir, series, sub } = found;
+  const { season, episode, title } = parseEpisode(file.name);
+  return { kind: 'episode', series, season: (sub == null ? null : seasonOfFolder(sub)) ?? season, episode, title, folder: { dir, sub } };
+}
+
+/** `seriesFolder`: Der ausgewählte Ordner ist eine Serie, seine Unterordner sind Staffeln. */
+export async function analyze(files, onStep, { seriesFolder = false } = {}) {
   const result = { entries: [], duplicates: [], unplayable: [], reconnected: 0 };
   const videos = files.filter(media.looksLikeVideo);
+  const paths = videos.map(foldersOf);
+  const seriesOf = findSeries(paths, seriesFolder);
   for (const [n, file] of videos.entries()) {
     onStep?.(n + 1, videos.length, file.name);
-    const known = state.lib.items.find(i => i.fileName === file.name && i.size === file.size);
+    const known = state.lib.items.find(i => sameFile(i, file));
     if (known) {
-      if (isAvailable(known)) result.duplicates.push(file.name);
-      else {
+      const wasAvailable = isAvailable(known);
+      if (!wasAvailable) {
         if (known.storage === 'external') state.linked.set(known.id, file);
         else state.stored.set(known.id, await media.copyIn(file, storedName(known)));
         result.reconnected++;
       }
+      // Liegt als Film in der Mediathek, steckt aber in einem Serienordner: zum Einsortieren vorlegen.
+      const place = known.kind === 'movie' && !known.collectionID ? classify(file, seriesOf) : null;
+      if (place?.folder) result.entries.push({ file, duration: known.duration, collection: '', known: known.id, ...place });
+      else if (wasAvailable) result.duplicates.push(file.name);
       continue;
     }
     if (result.entries.some(e => e.file.name === file.name && e.file.size === file.size)) continue;
@@ -378,22 +430,28 @@ export async function analyze(files, onStep) {
       result.unplayable.push(file.name);
       continue;
     }
-    const folders = (file.webkitRelativePath || file.name).split('/').slice(0, -1);
     result.entries.push({
-      file, duration: info.duration, title: '', series: '', season: 1, episode: null, collection: '',
-      ...parseName(file.name, folders),
+      file, duration: info.duration, title: '', series: '', season: 1, episode: null, collection: '', folder: null,
+      ...classify(file, seriesOf),
     });
   }
+  // Serien ganz ohne Staffelordner und ohne Staffel im Dateinamen: alles ist Staffel 1.
+  const withSeasons = new Set(videos.map((_, n) => seriesOf(paths[n])).filter(f => f?.sub != null).map(f => f.dir));
+  for (const e of result.entries) if (e.folder && !withSeasons.has(e.folder.dir)) e.season ??= 1;
   if (result.reconnected) commit();
   return result;
 }
 
 export async function commitImport(entries, medium, onProgress, signal) {
   const now = Date.now();
-  const total = entries.reduce((sum, e) => sum + e.file.size, 0);
+  const known = entries.filter(e => e.known && find(e.known));
+  known.forEach(e => applyEdit(find(e.known), e));
+  if (known.length) { pruneEmpty(); commit(); }
+  const fresh = entries.filter(e => !e.known);
+  const total = fresh.reduce((sum, e) => sum + e.file.size, 0);
   let done = 0;
   let count = 0;
-  const ordered = [...entries].sort((a, b) => compareNames(a.title || a.file.name, b.title || b.file.name));
+  const ordered = [...fresh].sort((a, b) => compareNames(a.title || a.file.name, b.title || b.file.name));
   for (const [index, e] of ordered.entries()) {
     if (signal?.aborted) throw new DOMException('Abgebrochen', 'AbortError');
     const item = makeItem({

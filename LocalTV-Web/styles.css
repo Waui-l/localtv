@@ -165,7 +165,7 @@ p { margin: 8px 0; white-space: pre-line; }
 
 /* ---- Hinzufügen und Einstellungen ---- */
 .pick { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px var(--pad); }
-.pick .btn { flex: 1 1 150px; }
+.pick .btn { flex: 1 1 auto; white-space: nowrap; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; padding: 6px var(--pad); }
 .card { min-width: 0; padding: 12px; border-radius: 14px; background: var(--surface); }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -176,6 +176,17 @@ input[type=text], input[type=number] { width: 100%; min-width: 0; padding: 9px 1
 input[type=text]:focus, input[type=number]:focus { border-color: var(--accent); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .panel { margin: 12px var(--pad); padding: 14px; border-radius: 14px; background: var(--surface); }
+.series-folder .card-head .field { flex: 1; margin-top: 0; }
+.series-folder .card-head .plain { margin-top: 16px; }
+.folder { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.folder.open { margin: 0 -8px; padding: 9px 8px; border-radius: 10px; background: rgba(255, 159, 10, .16); }
+.folder.open .dim { color: #ffb340; }
+.folder-season { display: flex; flex: none; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; }
+.folder-season input { width: 78px; color: var(--text); text-align: center; }
+.series-folder details { margin-top: 10px; }
+.series-folder summary { padding: 6px 0; color: var(--accent); cursor: pointer; }
+.series-folder .cards { padding: 6px 0; }
+.series-folder .card { background: var(--bg); }
 .choice { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; }
 .choice input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
 .content > .btn.wide.big { width: calc(100% - 2 * var(--pad)); margin: 8px var(--pad); }

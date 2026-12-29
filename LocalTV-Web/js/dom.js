@@ -84,13 +84,13 @@ export function confirmDialog({ title, message, ok = 'OK', danger = false }) {
   });
 }
 
-export function alertDialog(title, message, extra = []) {
+export function alertDialog(title, message, extra = [], cancel = extra.length ? 'Abbrechen' : 'OK') {
   const close = sheet([
     h('h2', null, title),
     message && h('p', { class: 'dim' }, message),
     h('div', { class: 'buttons' }, extra.map(([label, run]) =>
       h('button', { class: 'btn primary', onclick: () => { close(); run(); } }, label)),
-      h('button', { class: 'btn', onclick: () => close() }, extra.length ? 'Abbrechen' : 'OK')),
+      h('button', { class: 'btn', onclick: () => close() }, cancel)),
   ]);
   return close;
 }
@@ -136,6 +136,7 @@ export function actionMenu(title, items) {
 }
 
 export function toast(message) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
   const el = h('div', { class: 'toast' }, message);
   document.getElementById('overlays').append(el);
   setTimeout(() => el.remove(), 3500);

@@ -3,7 +3,7 @@ import { Catalog, SORT_MODES, search, tileKey } from './catalog.js';
 import { catalog, imageURL, isAvailable, offlineMedia, setPref, state, thumbURL } from './state.js';
 import { h, icon, pressable } from './dom.js';
 import { back, go, nav, open, render } from './router.js';
-import { newCollection, playRef, refMenu } from './actions.js';
+import { loadList, newCollection, playRef, refMenu } from './actions.js';
 import { pendingCount } from './add.js';
 
 export const wideCovers = () => state.prefs.coverStyle === 'wide';
@@ -75,7 +75,8 @@ function emptyLibrary() {
     icon('tv', 56),
     h('h2', null, 'Noch keine Videos'),
     h('p', { class: 'dim' }, pendingCount() ? 'Unter „Hinzufügen“ warten Videos auf dich.' : 'Füge Filme und Serien aus der Dateien-App oder von einem USB-Stick hinzu.'),
-    h('button', { class: 'btn primary', onclick: () => go('add') }, 'Videos hinzufügen'));
+    h('button', { class: 'btn primary', onclick: () => go('add') }, 'Videos hinzufügen'),
+    h('button', { class: 'btn', onclick: loadList }, 'Medienliste importieren …'));
 }
 
 export function installHint() {

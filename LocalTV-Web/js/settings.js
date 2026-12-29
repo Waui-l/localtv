@@ -3,11 +3,10 @@ import {
   catalog, mediaList, resetHistory, setMedium, setPref, state, storageInfo,
 } from './state.js';
 import { confirmDialog, h, promptDialog } from './dom.js';
-import { changeMedium, connect } from './actions.js';
-import { formatBytes } from './add.js';
+import { changeMedium, connect, formatBytes, loadList, saveList } from './actions.js';
 import { header } from './views.js';
 
-export const VERSION = '1.0';
+export const VERSION = '1.1';
 
 export const deviceName = () => {
   if (/iPhone/.test(navigator.userAgent)) return 'iPhone';
@@ -31,7 +30,7 @@ function mediumRow(medium) {
   const count = medium.items.length === 1 ? '1 Video' : `${medium.items.length} Videos`;
   const ids = medium.items.map(i => i.id);
   const status = medium.name === null
-    ? `${count} · ${formatBytes(medium.bytes)}`
+    ? [count, formatBytes(medium.bytes), medium.connected < medium.items.length && `${medium.items.length - medium.connected} fehlen`].filter(Boolean).join(' · ')
     : `${count} · ${medium.connected ? `${medium.connected} verbunden` : 'nicht verbunden'}`;
   return h('div', { class: 'medium' },
     h('div', null, h('strong', null, medium.name ?? `In der App auf diesem ${deviceName()}`), h('span', { class: 'dim small' }, status)),
@@ -78,11 +77,16 @@ export function settingsPage() {
     section('Speichermedien',
       media.filter(m => m.name !== null || m.items.length).map(mediumRow),
       media.length === 1 && media[0].items.length === 0 && h('p', { class: 'dim' }, 'Noch keine Videos.'),
-      media.length > 1 && h('div', { class: 'buttons left' },
+      (media.length > 1 || media[0].connected < media[0].items.length) && h('div', { class: 'buttons left' },
         h('button', { class: 'btn', onclick: () => connect() }, 'Dateien verbinden'),
         h('button', { class: 'btn', onclick: () => connect({ directory: true }) }, 'Ordner verbinden')),
       h('p', { class: 'dim small' }, 'iOS erlaubt Web-Apps keinen dauerhaften Zugriff auf USB-Sticks. Videos auf einem Speichermedium verbindest du nach jedem Neustart der App einmal; Cover und Fortschritt bleiben erhalten.')),
     storagePanel(),
+    section('Medienliste',
+      h('p', { class: 'dim small' }, 'Eine Datei mit allen Titeln, Serien, Staffeln, Filmreihen, Covern und deinem Fortschritt, aber ohne die Videos. Damit richtest du die App auf einem anderen Gerät oder nach dem Löschen wieder ein. Bei Updates bleibt die Mediathek von selbst erhalten.'),
+      h('div', { class: 'buttons left' },
+        h('button', { class: 'btn', disabled: catalog().data.items.length === 0, onclick: saveList }, 'Exportieren …'),
+        h('button', { class: 'btn', onclick: loadList }, 'Importieren …'))),
     section('Mediathek',
       h('p', { class: 'dim' }, `${catalog().data.items.length} Videos · ${catalog().data.series.length} Serien · ${catalog().data.collections.length} Filmreihen`),
       h('button', {

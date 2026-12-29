@@ -111,6 +111,13 @@ export function episodeOrder(a, b) {
   return ea !== eb ? ea - eb : compareNames(a.fileName, b.fileName);
 }
 
+/** Folgennummer zum Anzeigen; Doppelfolgen („01a - Titel“, „01b - Titel“) behalten ihren Buchstaben. */
+export function episodeNo(ep) {
+  if (ep.episodeNumber == null) return null;
+  const m = ep.fileName.match(/^(\d{1,3})([a-z])(?![\p{L}\p{N}])/iu);
+  return m && Number(m[1]) === ep.episodeNumber ? `${ep.episodeNumber}${m[2].toLowerCase()}` : String(ep.episodeNumber);
+}
+
 export function resumeEntry(ordered) {
   let last = null;
   for (const i of ordered) {
@@ -172,7 +179,7 @@ export class Catalog {
   seasonNumber(ep) { return this.seasonsByID.get(ep.seasonID)?.number ?? 0; }
   episodeLabel(ep) {
     const s = `Staffel ${this.seasonNumber(ep)}`;
-    return ep.episodeNumber != null ? `${s} · Folge ${ep.episodeNumber}` : s;
+    return ep.episodeNumber != null ? `${s} · Folge ${episodeNo(ep)}` : s;
   }
 
   // ---- Startseite ----

@@ -3,8 +3,10 @@ import { isFinished } from './catalog.js';
 import {
   addToCollection, adoptIntoApp, catalog, clearCover, connectFiles, coverOwner, createCollection,
   dissolveCollection, editItem, exportFiles, isAvailable, markUnwatched, markWatched, mediaList,
-  releaseToMedium, removeFromCollection, removeItems, renameCollection, renameSeries, setCover, setMedium,
+  releaseToMedium, removeFromCollection, removeItems, renameCollection, renameSeries, restoreIntoApp, setCover, setMedium,
+  storageInfo,
 } from './state.js';
+import { exportList, importList, readList } from './backup.js';
 import {
   actionMenu, alertDialog, confirmDialog, h, pickFiles, promptDialog, sheet, toast, VIDEO_TYPES,
 } from './dom.js';
@@ -25,21 +27,112 @@ export function playVideo(id, start) {
 
 function explainMissing(item, then) {
   const label = item.kind === 'movie' ? item.title : item.fileName;
-  if (item.storage === 'app') {
-    alertDialog('Datei nicht gefunden', `„${item.fileName}“ liegt nicht mehr im App-Speicher. Füge die Datei unter „Hinzufügen“ erneut hinzu.`);
-    return;
-  }
-  alertDialog('Speichermedium nicht verbunden',
-    `„${label}“ liegt auf „${item.medium}“. Schließe das Speichermedium an und wähle die Datei oder ihren Ordner aus.`,
+  const inApp = item.storage === 'app';
+  alertDialog(inApp ? 'Video fehlt in der App' : 'Speichermedium nicht verbunden',
+    inApp
+      ? `„${item.fileName}“ liegt nicht im App-Speicher. Wähle die Datei oder ihren Ordner aus, dann wird sie wieder in die App kopiert.`
+      : `„${label}“ liegt auf „${item.medium}“. Schließe das Speichermedium an und wähle die Datei oder ihren Ordner aus.`,
     [['Datei wählen', () => connect({}, then)], ['Ordner wählen', () => connect({ directory: true }, then)]]);
 }
 
 export async function connect({ directory = false } = {}, then) {
   const files = await pickFiles({ directory, accept: directory ? '' : VIDEO_TYPES });
   if (!files.length) return;
-  const count = connectFiles(files);
-  toast(count ? (count === 1 ? '1 Video verbunden' : `${count} Videos verbunden`) : 'Keine passende Datei gefunden');
+  const { linked, copies } = connectFiles(files);
+  let copied = 0;
+  if (copies.length && await enoughSpace(copies.reduce((sum, c) => sum + c.file.size, 0))) {
+    copied = await runWithProgress('Videos in die App kopieren', (report, signal) => restoreIntoApp(copies, report, signal)) ?? 0;
+  }
+  const count = linked + copied;
+  if (count || !copies.length) toast(count ? (count === 1 ? '1 Video verbunden' : `${count} Videos verbunden`) : 'Keine passende Datei gefunden');
   if (count) then?.();
+}
+
+export const formatBytes = n => (n >= 1e9
+  ? `${(n / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 })} GB`
+  : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
+export async function enoughSpace(need) {
+  const { usage, quota } = await storageInfo();
+  if (!quota || need <= quota - usage) return true;
+  alertDialog('Nicht genug Speicherplatz', `Benötigt: ${formatBytes(need)}, frei für die App: ${formatBytes(Math.max(0, quota - usage))}.`);
+  return false;
+}
+
+// ---- Medienliste sichern und übernehmen ----
+
+const isTouchApple = () => navigator.maxTouchPoints > 1 && /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+
+function download(file) {
+  const url = URL.createObjectURL(file);
+  const link = h('a', { href: url, download: file.name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+/** Erst erstellen, dann sichern: Das Teilen-Menü öffnet iOS nur unmittelbar nach einem Tipp. */
+export async function saveList() {
+  const line = h('p', { class: 'dim' }, 'Wird erstellt …');
+  const button = h('button', { class: 'btn primary', disabled: true }, 'Sichern …');
+  const close = sheet([
+    h('h2', null, 'Medienliste exportieren'), line,
+    h('div', { class: 'buttons' }, h('button', { class: 'btn', onclick: () => close() }, 'Schließen'), button),
+  ]);
+  try {
+    const file = await exportList();
+    const share = isTouchApple() && navigator.canShare?.({ files: [file] });
+    line.textContent = `${file.name} (${formatBytes(file.size)})${share ? '\nWähle im nächsten Schritt „In Dateien sichern“.' : ''}`;
+    button.disabled = false;
+    button.addEventListener('click', async () => {
+      if (!share) { download(file); close(); return; }
+      try {
+        await navigator.share({ files: [file] });
+        close();
+        toast('Medienliste gesichert');
+      } catch (e) {
+        if (e.name !== 'AbortError') download(file);
+      }
+    });
+  } catch (e) {
+    close();
+    alertDialog('Export nicht möglich', e.message);
+  }
+}
+
+export async function loadList() {
+  const [file] = await pickFiles({ accept: '.json,application/json', multiple: false });
+  if (!file) return;
+  let data;
+  try { data = await readList(file); } catch (e) { alertDialog('Import nicht möglich', e.message); return; }
+  const count = data.items.length === 1 ? '1 Video' : `${data.items.length} Videos`;
+  if (catalog().data.items.length && !await confirmDialog({
+    title: 'Medienliste importieren?',
+    message: `Die Datei enthält ${count}. Videos, die schon in der Mediathek sind, bekommen Titel, Serie und Cover aus der Datei, neue kommen dazu. Beim Fortschritt zählt der jüngere Stand. Gelöscht wird nichts.`,
+    ok: 'Importieren',
+  })) return;
+  const close = sheet([h('h2', null, 'Medienliste importieren'), h('p', { class: 'dim' }, `${count} werden übernommen …`)], { dismissable: false });
+  let result;
+  try { result = await importList(data); } catch (e) {
+    alertDialog('Import nicht vollständig', e.message);
+    return;
+  } finally { close(); }
+  if (result.missing.length) askForFiles(result.missing);
+  else toast(`${count} übernommen`);
+}
+
+/** Nach dem Import: Die Liste ist da, die Videodateien muss man einmal zeigen. */
+function askForFiles(ids) {
+  const items = ids.map(id => catalog().items.get(id)).filter(Boolean);
+  const copies = items.filter(i => i.storage === 'app');
+  const media = [...new Set(items.filter(i => i.storage === 'external').map(i => i.medium))];
+  const size = copies.reduce((sum, i) => sum + i.size, 0);
+  alertDialog('Medienliste übernommen', [
+    `Jetzt fehlen noch die Videodateien (${items.length}). Wähle den Ordner, in dem sie liegen, Unterordner zählen mit.`,
+    media.length > 0 && `Auf „${media.join('“, „')}“: werden nur verbunden.`,
+    copies.length > 0 && `Vorher in der App gespeichert: werden wieder hineinkopiert (${formatBytes(size)}).`,
+  ].filter(Boolean).join('\n'), [['Ordner wählen', () => connect({ directory: true })], ['Dateien wählen', () => connect()]], 'Später');
 }
 
 export function chooseCover(target) {

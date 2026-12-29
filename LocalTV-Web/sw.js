@@ -1,9 +1,9 @@
 // Hält die komplette App auf dem Gerät vor, damit sie ohne Netz und ohne Server startet.
 // Bei jeder Änderung an der App die Version erhöhen.
-const VERSION = 'localtv-1.0.0';
+const VERSION = 'localtv-1.1.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/actions.js', 'js/add.js', 'js/app.js', 'js/catalog.js', 'js/copy-worker.js', 'js/db.js', 'js/detail.js',
+  'js/actions.js', 'js/add.js', 'js/app.js', 'js/backup.js', 'js/catalog.js', 'js/copy-worker.js', 'js/db.js', 'js/detail.js',
   'js/dom.js', 'js/media.js', 'js/naming.js', 'js/player.js', 'js/router.js', 'js/settings.js', 'js/state.js', 'js/views.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
